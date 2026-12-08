@@ -30,12 +30,12 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
-      # The sandbox `explore` runs in, so the gate runs the sandbox tests `ci.yml` runs instead of skipping them.
+      # Deno is the sandbox `explore` runs in, so the gate runs the sandbox tests that `ci.yml` runs instead of skipping them.
       - uses: denoland/setup-deno@v2
         with:
           deno-version: v2.x
 
-      - name: The tag, pyproject and __version__ name one version
+      - name: The tag, pyproject, __version__ and the README's links name one version
         id: version
         env:
           # Through the environment, never interpolated into the script: a Release's tag name is text somebody typed.
@@ -46,6 +46,24 @@ jobs:
           module=$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' src/sc_sentry/__init__.py)
           echo "tag=${TAG:-none} pyproject=${project} __version__=${module}"
           test "${project}" = "${module}"
+          # The README is the PyPI page, and a version on PyPI is never uploaded again, so its links to this repository name the release's tag and every file they name has to exist in the checkout, which for a Release is the tree the tag points to.
+          test -f README.md
+          set -f
+          bad=0
+          for link in $(grep -oiE '(github\.com/qazbnm456/sc-sentry/(blob|tree|raw)|raw\.githubusercontent\.com/qazbnm456/sc-sentry)/[^/)#?"<> ]+(/[^)#?"<> ]*)?' README.md | sed -E 's#^raw\.githubusercontent\.com/([^/]+)/([^/]+)/#github.com/\1/\2/raw/#' || true); do
+            ref=$(echo "${link}" | cut -d/ -f5)
+            path=$(echo "${link}" | cut -d/ -f6- | sed -E 's/[.,;:]+$//')
+            if [ "${ref}" != "v${project}" ]; then
+              echo "::error::README.md links to ${link}, at a ref other than v${project}."
+              bad=1
+            fi
+            if [ "${path#/}" != "${path}" ] || [ ! -e "${path:-.}" ]; then
+              echo "::error::README.md links to ${path}, which this checkout does not have."
+              bad=1
+            fi
+          done
+          set +f
+          test "${bad}" = 0
           if [ "${GITHUB_EVENT_NAME}" = "release" ] && [ "${TAG}" != "v${project}" ]; then
             echo "::error::release tag '${TAG}' does not match the version '${project}' (expected 'v${project}'). A PyPI version can never be reused; fix the tag or the version before publishing."
             exit 1
