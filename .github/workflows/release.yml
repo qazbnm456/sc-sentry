@@ -46,21 +46,23 @@ jobs:
           module=$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' src/sc_sentry/__init__.py)
           echo "tag=${TAG:-none} pyproject=${project} __version__=${module}"
           test "${project}" = "${module}"
-          # The README is the PyPI page, and a version on PyPI is never uploaded again, so its links name the release's tag and every file they name has to exist in this checkout, which is the tree the tag points to.
+          # The README is the PyPI page, and a version on PyPI is never uploaded again, so its links to this repository name the release's tag and every file they name has to exist in the checkout, which for a Release is the tree the tag points to.
           test -f README.md
+          set -f
           bad=0
-          for link in $(grep -oE 'github\.com/qazbnm456/sc-sentry/(blob|tree|raw)/[^/]+/[^)#?" ]*' README.md || true); do
+          for link in $(grep -oiE '(github\.com/qazbnm456/sc-sentry/(blob|tree|raw)|raw\.githubusercontent\.com/qazbnm456/sc-sentry)/[^/)#?"<> ]+(/[^)#?"<> ]*)?' README.md | sed -E 's#^raw\.githubusercontent\.com/([^/]+)/([^/]+)/#github.com/\1/\2/raw/#' || true); do
             ref=$(echo "${link}" | cut -d/ -f5)
-            path=$(echo "${link}" | cut -d/ -f6-)
+            path=$(echo "${link}" | cut -d/ -f6- | sed -E 's/[.,;:]+$//')
             if [ "${ref}" != "v${project}" ]; then
               echo "::error::README.md links to ${link}, at a ref other than v${project}."
               bad=1
             fi
-            if [ ! -e "${path:-.}" ]; then
+            if [ "${path#/}" != "${path}" ] || [ ! -e "${path:-.}" ]; then
               echo "::error::README.md links to ${path}, which this checkout does not have."
               bad=1
             fi
           done
+          set +f
           test "${bad}" = 0
           if [ "${GITHUB_EVENT_NAME}" = "release" ] && [ "${TAG}" != "v${project}" ]; then
             echo "::error::release tag '${TAG}' does not match the version '${project}' (expected 'v${project}'). A PyPI version can never be reused; fix the tag or the version before publishing."
