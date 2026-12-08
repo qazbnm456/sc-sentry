@@ -47,6 +47,7 @@ __all__ = [
     "audit",
     "check_settings",
     "configure_once",
+    "max_tokens_in_force",
     "settings",
     "usage_of",
 ]
@@ -113,6 +114,7 @@ class Report:
 
 
 _CONFIGURED = False
+_MAX_TOKENS: int | None = None
 
 DEFAULT_MAX_TOKENS = 32_768
 """Generous, because a reasoning model's chain of thought and its structured answer share one cap,
@@ -140,6 +142,12 @@ def resolve_max_tokens(given: int | None) -> int:
         return given
     env = os.environ.get("RLM_MAX_TOKENS", "").strip()
     return int(env) if env else DEFAULT_MAX_TOKENS
+
+
+def max_tokens_in_force() -> int:
+    """The per-call generation cap of this process: what `configure_once` set, `--max-tokens`
+    included, or what it would set from the environment before it has run."""
+    return _MAX_TOKENS if _MAX_TOKENS is not None else resolve_max_tokens(None)
 
 
 def _own_numbers() -> float:
@@ -239,13 +247,14 @@ def configure_once(
     *, max_tokens: int | None, max_calls: int, max_iterations: int, cache: bool = False
 ) -> None:
     """`settings(...)` applied, once per process. Raises `SettingsError` if it is refused."""
-    global _CONFIGURED
+    global _CONFIGURED, _MAX_TOKENS
     if _CONFIGURED:
         return
     cfg = settings(
         max_tokens=max_tokens, max_calls=max_calls, max_iterations=max_iterations, cache=cache
     )
     _apply(cfg, cache=cache)
+    _MAX_TOKENS = cfg.max_tokens
     _CONFIGURED = True
 
 

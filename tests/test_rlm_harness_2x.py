@@ -3,7 +3,8 @@
 - The triage request on the wire: the generation cap's field per endpoint dialect, the response
   schema, the pinned temperature, and the digest of what the model reads, which is the request the
   published triage figures were measured with.
-- A budgeted call: its own cap on the wire, and a timeout that is not retried.
+- A budgeted call: its own cap on the wire, never above the command's `--max-tokens`, and a timeout
+  that is not retried.
 - The settings: `RLM_*_LM_KWARGS` reach the models without the keys sc-sentry governs, and a setting
   that cannot be used ends the command with one line and exit 2.
 - `explore` end to end on the real sandbox, with dspy's sandbox sub-agents off, and on as the
@@ -220,6 +221,17 @@ class TestTheTriageRequest:
         assert shown == 1 and answer is not None and answer.failed is None
         [body] = verdicts.bodies
         assert triage.MIN_COMPLETION_TOKENS <= body[cap] < 20_000
+
+
+class TestTheCommandsCap:
+    def test_bounds_a_budgeted_call_on_the_wire(
+        self, verdicts: Stub, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        (tmp_path / "Vault.sol").write_text(VAULT, encoding="utf-8")
+        argv = ["audit", "Vault.sol", "--class", "reentrancy", "--max-tokens", "3000"]
+        assert cli.main([*argv, "--budget-tokens", "350000"]) == 0
+        [body] = verdicts.bodies
+        assert body["max_completion_tokens"] == 3000
 
 
 class TestABudgetedTimeout:

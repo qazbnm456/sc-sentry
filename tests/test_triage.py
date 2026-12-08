@@ -368,3 +368,18 @@ class TestTheGenerationCap:
         audit(SOURCE, "V.sol", [SLIPPAGE], mode="triage", budget=triage.Budget(tokens=350_000))
         [(_, _, config)] = model.calls
         assert config["max_tokens"] == 9000
+
+    def test_the_cap_a_command_set_bounds_a_budgeted_call_too(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # `--max-tokens 3000` is the per-call cap, and a generous budget must not raise a call above
+        # it to the environment's or the default cap.
+        from sc_sentry import audit as audit_module
+
+        model = Model()
+        monkeypatch.setattr(triage, "ask", model)
+        monkeypatch.delenv("RLM_MAX_TOKENS", raising=False)
+        monkeypatch.setattr(audit_module, "_MAX_TOKENS", 3000)
+        audit(SOURCE, "V.sol", [SLIPPAGE], mode="triage", budget=triage.Budget(tokens=350_000))
+        [(_, _, config)] = model.calls
+        assert config["max_tokens"] == 3000
