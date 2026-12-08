@@ -60,6 +60,17 @@ ALLOWED = [
     f"[x](https://cdn.jsdelivr.net/gh/qazbnm456/sc-sentry@{TAG}/LICENSE)",
     f"[x](//github.com/qazbnm456/sc-sentry/blob/{TAG}/LICENSE)",
     f'<img srcset="{U}/raw/main/a.png 1x" src="{U}/raw/{TAG}/LICENSE">',
+    f"[x]({U}/blob/{TAG}/docs/development.md#the-model-stack)",
+    f"[x](https://fastly.jsdelivr.net/gh/qazbnm456/sc-sentry@{TAG}/LICENSE)",
+    f"```console\n$ git clone {U}\n$ git clone {U}.git\n```",
+    f"```console\n$ curl -O {U}/raw/{TAG}/LICENSE\n```",
+    f"Run `pip install git+{U}@{TAG}`.",
+    "Point it at `https://example.com/v1/` or `http://127.0.0.1:8000/v1`.",
+    "[x](https://github.com/qazbnm456/contract-assay)",
+    f'```python\nURL = "{U}/blob/{TAG}/LICENSE"\n```',
+    f"```console\n$ pip install git+ssh://git@github.com/qazbnm456/sc-sentry.git@{TAG}\n```",
+    "```console\n$ git clone git@github.com:qazbnm456/sc-sentry.git\n```",
+    "## Über\n\n[x](#%C3%BCber)",
     "no links at all",
 ]
 
@@ -117,6 +128,33 @@ REFUSED = [
     "[x](https://cdn.jsdelivr.net/gh/qazbnm456/sc-sentry/LICENSE)",
     f"[x]({U}/compare/v9.9.9...main)",
     "[x](#nope)",
+    f"[x]({U}/blob/{TAG}/docs/development.md#no-such-heading)",
+    f"[x]({U}/BLOB/{TAG}/LICENSE)",
+    f"[x]({U}/Tree/{TAG})",
+    f"[x]({U}/Issues)",
+    f"[x]({U}/Compare/v0.7.0...{TAG})",
+    f"[x]({U}/releases/TAG/{TAG})",
+    "[x](https://fastly.jsdelivr.net/gh/qazbnm456/sc-sentry@main/LICENSE)",
+    "[x](https://gcore.jsdelivr.net/gh/qazbnm456/sc-sentry@main/LICENSE)",
+    "[x](https://cdn.statically.io/gh/qazbnm456/sc-sentry/main/LICENSE)",
+    "[x](https://raw.githack.com/qazbnm456/sc-sentry/main/LICENSE)",
+    "[x](https://github.dev/qazbnm456/sc-sentry/blob/main/LICENSE)",
+    "[x](https://media.githubusercontent.com/media/qazbnm456/sc-sentry/main/a.png)",
+    f"Run `curl -O {U}/raw/main/LICENSE`.",
+    f"```console\n$ curl -O {U}/raw/main/LICENSE\n```",
+    f"```console\n$ pip install git+{U}@main\n```",
+    f"Run `pip install git+{U}.git@main#egg=sc-sentry`.",
+    f"<pre>see {U}/blob/main/LICENSE</pre>",
+    f"```python\n# pip install git+{U}@main\n```",
+    f"```toml\nurl = {U}/raw/main/LICENSE\n```",
+    f"```javascript\nfetch({U}/raw/main/LICENSE)\n```",
+    '```json\n{"u": 1} // https://github.com/qazbnm456/sc-sentry/raw/main/LICENSE\n```',
+    "Run `pip install git+ssh://git@github.com/qazbnm456/sc-sentry.git@main`.",
+    "Run `pip install git+git://github.com/qazbnm456/sc-sentry.git@main`.",
+    "```console\n$ git clone -b main git@github.com:qazbnm456/sc-sentry.git@main\n```",
+    f"[x]({U}@{TAG})",
+    f"[x]({U}@{TAG}/LICENSE)",
+    f"[x](https://raw.githubusercontent.com/qazbnm456/sc-sentry@{TAG}/LICENSE)",
     "https://raw.githubusercontent.com/qazbnm456/sc-sentry/main/LICENSE",
     "https://raw.githubusercontent.com/qazbnm456/sc-sentry/refs/heads/main/LICENSE",
     f"https://raw.githubusercontent.com/qazbnm456/sc-sentry/refs/heads/{TAG}/LICENSE",
@@ -142,3 +180,8 @@ def test_a_link_that_moves_or_breaks_is_refused(text: str) -> None:
 def test_the_readme_links_only_to_what_ships_with_its_version() -> None:
     version = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["version"]
     assert CHECK.problems((ROOT / "README.md").read_text(), f"v{version}", TREE) == []
+
+
+def test_a_readme_that_does_not_render_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(CHECK, "render", lambda *_, **__: None)
+    assert len(CHECK.problems("# A page", TAG, TREE)) == 1
