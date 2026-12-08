@@ -8,9 +8,9 @@ A standalone harness that hunts Solidity vulnerabilities and writes JSON or SARI
 $ pip install -e ".[dev]"
 $ pip install -e ".[dev,contract-assay]"                         # the adapter too, from PyPI
 $ pip install -e ".[dev,litellm]"                                # dspy's litellm engine, for the models and options its native engine cannot send
-$ ruff check src tests && ruff format --check src tests
-$ mypy src --exclude 'sc_sentry/contract_assay'                   # without the extra
-$ mypy src                                                        # with it
+$ ruff check src tests .github && ruff format --check src tests .github
+$ mypy src .github/check_readme_links.py --exclude 'sc_sentry/contract_assay'  # without the extra
+$ mypy src .github/check_readme_links.py                                 # with it
 $ pytest
 ```
 

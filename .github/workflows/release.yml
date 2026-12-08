@@ -68,9 +68,9 @@ jobs:
       - name: The gate, against the installed wheel
         run: |
           set -euo pipefail
-          ruff check src tests
-          ruff format --check src tests
-          mypy src
+          ruff check src tests .github
+          ruff format --check src tests .github
+          mypy src .github/check_readme_links.py
           python -c 'import sc_sentry, sys; p = sc_sentry.__file__; print(p); sys.exit("/src/" in p)'
           python -m pytest -q
 
