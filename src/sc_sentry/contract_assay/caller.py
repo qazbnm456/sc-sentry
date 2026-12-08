@@ -17,13 +17,13 @@ to the model in one call and keeps the citations the code made. `explore` runs t
 tools instead, at ten to forty times the tokens. The manifests under `manifests/static/` name
 detectors that ask for no model at all, so they run with no caller and no `.env`.
 
-The model comes from `.env` in the working directory or from the environment. It is read when this
-module is imported, so a missing `RLM_MAIN_MODEL` ends the command with one line instead of failing
-every unit. The limits that `rlm-harness` takes are set once, from the first call: `--max-calls`
-through `ctx.limits`, and the rest from `SC_SENTRY_MAX_ITERATIONS` (6) and `SC_SENTRY_CACHE=1`.
-`SC_SENTRY_CANDIDATES` (20) is how many candidate functions triage sends. The per-call generation
-cap is `RLM_MAX_TOKENS`, which differs from the benchmark's `--max-tokens`, a budget for a whole
-unit.
+The model comes from `.env` in the working directory or from the environment. It is read and checked
+when this module is imported, so a missing `RLM_MAIN_MODEL`, or a setting rlm-harness refuses
+(`audit.check_settings`), ends the command with one line instead of failing every unit. The limits
+that `rlm-harness` takes are set once, from the first call: `--max-calls` through `ctx.limits`, and
+the rest from `SC_SENTRY_MAX_ITERATIONS` (6) and `SC_SENTRY_CACHE=1`. `SC_SENTRY_CANDIDATES` (20) is
+how many candidate functions triage sends. The per-call generation cap is `RLM_MAX_TOKENS`, which
+differs from the benchmark's `--max-tokens`, a budget for a whole unit.
 """
 
 from __future__ import annotations
@@ -42,9 +42,10 @@ from contract_assay.models import (
     ModelUse,
 )
 
-from sc_sentry import dotenv, triage
+from sc_sentry import audit, dotenv, triage
 from sc_sentry.audit import Answer, ask, configure_once
 from sc_sentry.classes import VulnClass
+from sc_sentry.cli import refused
 from sc_sentry.contract_assay.detectors import to_benchmark_findings
 from sc_sentry.task import Proposal
 
@@ -60,6 +61,10 @@ if not MAIN_MODEL:
         "RLM_MAIN_MODEL is not set. Copy .env.example to .env in this directory and fill it "
         "in, or export the RLM_* variables."
     )
+try:
+    audit.check_settings()
+except audit.SettingsError as reason:
+    raise RuntimeError(refused(reason)) from None
 SUB_MODEL = os.environ.get("RLM_SUB_MODEL") or MAIN_MODEL
 MAX_ITERATIONS = int(os.environ.get("SC_SENTRY_MAX_ITERATIONS", "6"))
 CACHE = os.environ.get("SC_SENTRY_CACHE") == "1"
@@ -103,7 +108,11 @@ def models_used(
 ) -> tuple[ModelUse, ...]:
     """The `(model, calls, tokens)` rows of one planner run as the run's `ModelUse` entries.
 
-    A row is the sub-model when it carries that name, bare or behind a provider prefix. Anything
+    A row is the sub-model when it carries that name, or the same served id behind one provider
+    prefix. rlm-harness names a row by the endpoint's prefix (`openai/`, `hosted_vllm/` and so on)
+    and the configured id without one leading `openai/`, and a served id may hold a `/` of its own,
+    so the row loses exactly one leading segment and the configured name only a leading `openai/`
+    before they are compared. A row that is exactly the main model's name stays with it. Anything
     else is charged to the main model, so an unexpected name is counted and not lost. When the
     provider reports no usage at all, the planner still made a call, so the run names one call and
     no tokens instead of nothing: a run that names no model is refused, and zero tokens is the sign
@@ -111,7 +120,9 @@ def models_used(
     """
     totals: dict[ModelRole, list[int]] = {}
     for name, calls, tokens in usage:
-        is_sub = sub != main and (name == sub or name.endswith("/" + sub))
+        is_sub = sub != main and (
+            name == sub or (name != main and name.split("/", 1)[-1] == sub.removeprefix("openai/"))
+        )
         entry = totals.setdefault(ModelRole.SUB if is_sub else ModelRole.MAIN, [0, 0])
         entry[0] += calls
         entry[1] += tokens

@@ -13,7 +13,18 @@ from pathlib import Path
 from sc_sentry import dotenv
 from sc_sentry.classes import VulnClass
 
-__all__ = ["main"]
+__all__ = ["REFUSED", "main", "refused"]
+
+REFUSED = (
+    "the model settings were refused (RLM_* or SC_SENTRY_* in .env or the environment; a litellm "
+    "route needs pip install 'sc-sentry[litellm]')"
+)
+
+
+def refused(reason: object) -> str:
+    """The one line a command prints when the model settings are refused, with the whole
+    reason."""
+    return f"{REFUSED}: {' '.join(str(reason).split())}"
 
 
 def _no_retries() -> None:
@@ -139,8 +150,8 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 2
 
+    from sc_sentry.audit import SettingsError, configure_once
     from sc_sentry.audit import audit as run_audit
-    from sc_sentry.audit import configure_once
     from sc_sentry.report import to_json, to_sarif
     from sc_sentry.triage import Budget
 
@@ -152,12 +163,16 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     if args.mode != "static":
-        configure_once(
-            max_tokens=args.max_tokens,
-            max_calls=args.max_calls,
-            max_iterations=args.max_iterations,
-            cache=args.cache,
-        )
+        try:
+            configure_once(
+                max_tokens=args.max_tokens,
+                max_calls=args.max_calls,
+                max_iterations=args.max_iterations,
+                cache=args.cache,
+            )
+        except SettingsError as reason:
+            print(refused(reason), file=sys.stderr)
+            return 2
     if budgeted:
         _no_retries()
     if args.cache and args.mode != "static":
@@ -222,11 +237,11 @@ def run() -> None:
 
     A host with a wall clock records a unit whose process never exits as a timeout, report or no
     report, and the whole unit then counts as invalid. The interpreter's exit runs handlers that
-    other libraries register (litellm flushes its logging queue and closes its clients), and while
-    a daemon thread is still unwinding a call abandoned at the deadline, they can wait on each other
-    indefinitely: a process with a complete report of 25 findings has waited on a lock until the
-    host killed it at 590 seconds. By the time `main` returns, everything this command writes is
-    written and closed, so there is nothing for those handlers to save.
+    other libraries register (litellm, when it is installed, flushes its logging queue and closes
+    its clients), and while a daemon thread is still unwinding a call abandoned at the deadline,
+    they can wait on each other indefinitely: a process with a complete report of 25 findings has
+    waited on a lock until the host killed it at 590 seconds. By the time `main` returns, everything
+    this command writes is written and closed, so there is nothing for those handlers to save.
     """
     try:
         code = main()

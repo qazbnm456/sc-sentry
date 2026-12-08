@@ -117,7 +117,9 @@ def audit_task(source: str, tools: Sequence[Any]) -> RLMTask:
     """A task bound to one unit's tools, with the skills catalogue injected."""
     manifest = render_skills_manifest(SKILLS, header="<available_skills>")
 
-    class Audit(RLMTask):  # type: ignore[misc]
+    # The ignore covers `misc` while rlm-harness 2.0.0 types `RLMTask` as `Any`, and `unused-ignore`
+    # once a release types it as the class itself, as rlm-harness's main branch already does.
+    class Audit(RLMTask):  # type: ignore[misc, unused-ignore]
         signature = "brief: str, source: str -> findings: Proposals"
         output_field = "findings"
         output_model = Proposals
