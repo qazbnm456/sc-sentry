@@ -30,8 +30,8 @@ dependencies = [
 contract-assay = ["contract-assay>=0.1.3"]
 # dspy's litellm engine, which dspy and rlm-harness install only as an extra: needed for a model string dspy's native engine cannot route (such as `vllm/<id>` with no `RLM_BASE_URL`) and for `"engine": "litellm"` in `RLM_MAIN_LM_KWARGS` or `RLM_SUB_LM_KWARGS`, the one route that sends options such as `extra_body` as written. No version of its own: the rlm-harness requirement above governs it.
 litellm = ["rlm-harness[litellm]"]
-# ruff is bounded to one minor version, because its formatter's output changes between minors and an unbounded ruff formats the same file differently on two machines.
-dev = ["ruff>=0.16.7,<0.17", "mypy>=1.11", "pytest>=8"]
+# ruff is bounded to one minor version, because its formatter's output changes between minors and an unbounded ruff formats the same file differently on two machines. readme-renderer renders the README as PyPI does, for the check `release.yml` runs on its links.
+dev = ["ruff>=0.16.7,<0.17", "mypy>=1.11", "pytest>=8", "readme-renderer[md]>=46"]
 
 [project.urls]
 Homepage = "https://github.com/qazbnm456/sc-sentry"

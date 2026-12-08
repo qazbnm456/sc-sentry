@@ -8,15 +8,15 @@ A standalone harness that hunts Solidity vulnerabilities and writes JSON or SARI
 $ pip install -e ".[dev]"
 $ pip install -e ".[dev,contract-assay]"                         # the adapter too, from PyPI
 $ pip install -e ".[dev,litellm]"                                # dspy's litellm engine, for the models and options its native engine cannot send
-$ ruff check src tests && ruff format --check src tests
-$ mypy src --exclude 'sc_sentry/contract_assay'                   # without the extra
-$ mypy src                                                        # with it
+$ ruff check src tests .github && ruff format --check src tests .github
+$ mypy src .github/check_readme_links.py --exclude 'sc_sentry/contract_assay'  # without the extra
+$ mypy src .github/check_readme_links.py                                 # with it
 $ pytest
 ```
 
 CI runs both: the harness without contract-assay, which proves it needs none, and once more with the extra, which type-checks and tests the adapter. The adapter's tests build their own corpus, so neither needs a clone of contract-assay; a real run does, for its records. A change is done when the local gate and the remote CI run are both green.
 
-A release is a GitHub Release `vX.Y.Z`, cut from a green `main`. A tag push alone publishes nothing. The version in `pyproject.toml`, `__version__` in `src/sc_sentry/__init__.py` and the ref in the README's links to this repository have to match the tag first, and every file those links name has to exist, because the README is the PyPI page and its links show the docs that shipped with that version. Publishing the Release starts `release.yml`, which checks the versions, builds, runs the gate against the installed wheel, and then waits for a maintainer to approve the `pypi` environment before it uploads by Trusted Publishing. A version can never be uploaded to PyPI twice, so a bad release is fixed with a new version. Run the workflow by hand to rehearse a release from any ref; it publishes nothing.
+A release is a GitHub Release `vX.Y.Z`, cut from a green `main`. A tag push alone publishes nothing. The version in `pyproject.toml`, `__version__` in `src/sc_sentry/__init__.py` and the ref in the README's links to this repository have to match the tag first, and every file those links name has to exist, because the README is the PyPI page and its links show the docs that shipped with that version (`.github/check_readme_links.py` checks the links). Publishing the Release starts `release.yml`, which checks the versions, builds, runs the gate against the installed wheel, and then waits for a maintainer to approve the `pypi` environment before it uploads by Trusted Publishing. A version can never be uploaded to PyPI twice, so a bad release is fixed with a new version. Run the workflow by hand to rehearse a release from any ref; it publishes nothing.
 
 ## Rules that are easy to break
 

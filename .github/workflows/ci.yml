@@ -14,8 +14,8 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install "ruff>=0.16.7,<0.17"
-      - run: ruff check src tests
-      - run: ruff format --check src tests
+      - run: ruff check src tests .github
+      - run: ruff format --check src tests .github
 
   test:
     # The harness as a user installs it, with no benchmark. This also proves that it needs none: the core tests run, and the contract-assay adapter's tests skip themselves because the extra is absent.
@@ -34,7 +34,7 @@ jobs:
         with:
           deno-version: v2.x
       - run: pip install -e ".[dev]"
-      - run: mypy src --exclude 'sc_sentry/contract_assay'
+      - run: mypy src .github/check_readme_links.py --exclude 'sc_sentry/contract_assay'
       - run: pytest
 
   adapter:
@@ -46,5 +46,5 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -e ".[dev,contract-assay]"
-      - run: mypy src
+      - run: mypy src .github/check_readme_links.py
       - run: pytest
