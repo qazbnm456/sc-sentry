@@ -1,14 +1,19 @@
 """Check that README.md, which is the PyPI page, links only to what ships with the release.
 
 A version on PyPI is never uploaded again, so a link on its page that moves or breaks stays that
-way. Run from the repository root with the version, as `release.yml` does:
-`python .github/check_readme_links.py 1.0.0`. It prints one `::error::` line for each link it
-refuses and exits 1 if there was any. `tests/test_readme_links.py` holds the cases it decides.
+way. `release.yml` runs it from the repository root with the version:
+
+    python .github/check_readme_links.py 1.0.0
+
+It prints one `::error::` line for each link it refuses and exits 1 if there was any.
+`tests/test_readme_links.py` holds the cases it decides.
 
 The README is rendered by `readme_renderer`, as PyPI renders it, and every `href` and `src` of the
 result is read after the renderer has undone Markdown escapes and HTML entities, with the path
 percent decoded and a backslash in it read as a slash. A URL written inside code, such as a `curl`
-or `pip install git+https://...` command, is read the same way, because a reader copies it.
+or `pip install git+https://...` command, is read the same way, because a reader copies it; so is an
+`ssh://`, `git://` or `git@github.com:` URL. A ref after `@` is read only in such a VCS URL and on
+jsDelivr, where it means a ref, and elsewhere it names a page GitHub does not have.
 
 A link to this repository on `github.com`, `raw.githubusercontent.com`, `raw.github.com`,
 `codeload.github.com` or a `jsdelivr.net` host is read for the ref it names, and that ref has to be
@@ -16,13 +21,13 @@ the release's tag, spelled `vX.Y.Z` or `refs/tags/vX.Y.Z`. The path names its ki
 case GitHub serves, so `BLOB` is not `blob`. A file it names has to be one git tracks, a directory
 has to hold one, and a heading it names in a Markdown file has to be one that file has. A `compare`
 link needs two sides, a `vX.Y.Z` base and the tag as its head; the base is checked for its form
-only, because a release checkout holds no other tags. Pages that name no ref, such as the
-repository itself, its issues or its releases list, are allowed, and so is a clone URL with no ref.
-Anything else on the repository is refused, including `releases/latest`, a branch, a commit, a
-release asset and `api.github.com`, and so is a link to the repository on any other host, such as a
-mirror, so a link form the check does not know fails instead of passing. A relative link is
-refused, because it does not resolve on PyPI, and a link to a heading has to name a heading the
-page has. A README that does not render is refused.
+only, because a release checkout holds no other tags. Pages that name no ref, such as the repository
+itself, its issues or its releases list, are allowed, and so is a clone URL with no ref. Anything
+else on the repository is refused, including `releases/latest`, a branch, a commit, a release asset
+and `api.github.com`, and so is a link on any other host whose path names the repository, such as a
+mirror, so a link form the check does not know fails instead of passing. A relative link is refused,
+because it does not resolve on PyPI, and a link to a heading has to name a heading the page has. A
+README that does not render is refused.
 """
 
 import re
@@ -39,7 +44,10 @@ REPO = "sc-sentry"
 _TAG = re.compile(r"v\d+\.\d+\.\d+")
 _ARCHIVE = re.compile(r"(.+)\.(zip|tar\.gz)")
 # A URL inside code ends where the command around it would end it.
-_URL_IN_CODE = re.compile(r"(?:git\+)?https?://[^\s<>\"'`]+", re.IGNORECASE)
+_URL_IN_CODE = re.compile(
+    r"(?:git\+)?(?:https?|ssh|git)://[^\s<>\"'`]+|git@github\.com:[^\s<>\"'`]+", re.IGNORECASE
+)
+_VCS_SCHEMES = {"ssh", "git"}
 _MENTION = re.compile(rf"(?:^|/){OWNER}/{REPO}(?:\.git)?(?:[/@#?]|$)", re.IGNORECASE)
 _GITHUB = {"github.com", "raw.githubusercontent.com", "raw.github.com", "codeload.github.com"}
 # Pages of the repository that name no ref, so a branch moving does not move them.
@@ -55,6 +63,7 @@ class _Page(HTMLParser):
         self.targets: list[str] = []
         self.ids: set[str] = set()
         self._code = 0
+        self._text: list[str] = []
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         if tag in {"code", "pre"}:
@@ -68,11 +77,22 @@ class _Page(HTMLParser):
     def handle_endtag(self, tag: str) -> None:
         if tag in {"code", "pre"} and self._code:
             self._code -= 1
+            if not self._code:
+                self._read_code()
 
     def handle_data(self, data: str) -> None:
         if self._code:
+            self._text.append(data)
+
+    def _read_code(self) -> None:
+        # The whole block is read at once, because highlighting splits a URL across many spans.
+        text, self._text = "".join(self._text), []
+        for url in _URL_IN_CODE.findall(text):
             # Punctuation that closes the sentence or command is not part of the URL.
-            self.targets += [url.rstrip(".,;:!?)]}") for url in _URL_IN_CODE.findall(data)]
+            url = url.rstrip(".,;:!?)]}")
+            if url.lower().startswith("git@github.com:"):
+                url = "ssh://git@github.com/" + url[len("git@github.com:") :]
+            self.targets.append(url)
 
 
 def _page(text: str) -> _Page | None:
@@ -115,14 +135,15 @@ def _ref(parts: list[str]) -> tuple[str, list[str]] | None:
     return parts[0], parts[1:]
 
 
-def _repository(host: str, parts: list[str]) -> list[str] | None:
+def _repository(host: str, parts: list[str], vcs: bool) -> list[str] | None:
     """What follows the repository in a link to it, or None for a link elsewhere.
 
-    A ref written after `@`, as jsDelivr and `pip install git+https://...@ref` spell it, comes
-    back as `["@", ref, ...]`, and a link to the repository on a host the check cannot read comes
-    back as `["?"]`.
+    A ref written after `@`, as jsDelivr and a VCS URL such as `pip install git+https://...@ref`
+    spell it, comes back as `["@", ref, ...]`. A link to the repository on a host the check cannot
+    read, or with `@` where it names no ref, comes back as `["?"]`.
     """
-    if host == "jsdelivr.net" or host.endswith(".jsdelivr.net"):
+    jsdelivr = host == "jsdelivr.net" or host.endswith(".jsdelivr.net")
+    if jsdelivr:
         if parts[:1] != ["gh"]:
             return ["?"] if _MENTION.search("/" + "/".join(parts)) else None
         parts = parts[1:]
@@ -135,6 +156,8 @@ def _repository(host: str, parts: list[str]) -> list[str] | None:
     repo, at, ref = parts[1].partition("@")
     if repo.lower().removesuffix(".git") != REPO:
         return None
+    if at and not (vcs or jsdelivr):
+        return ["?"]
     return ["@", ref, *parts[2:]] if at else parts[2:]
 
 
@@ -143,7 +166,7 @@ def _judge(
 ) -> str | None:
     """Why a link to the repository is refused, or None if it links to what ships with `tag`."""
     moving = f"at a ref other than {tag}"
-    unknown = "a page of the repository the check cannot read"
+    unknown = f"a page of the repository on {host} that the check cannot read"
     missing = "a file the tag does not hold"
     if rest[:1] == ["?"] or host == "api.github.com":
         return unknown
@@ -190,8 +213,9 @@ def _judge(
         if path not in held:
             return missing
         plain = "plain" in parse_qs(url_query)
-        heading = kind == "blob" and bool(fragment) and path.endswith(".md") and not plain
-        if heading and fragment not in tree.headings(path):
+        markdown = path.lower().endswith(".md")
+        heading = kind == "blob" and bool(fragment) and markdown and not plain
+        if heading and unquote(fragment) not in tree.headings(path):
             return f"a heading {path} does not have"
         return None
     return unknown
@@ -204,21 +228,23 @@ def problems(text: str, tag: str, tree: Tree) -> list[str]:
         return ["README.md does not render, so its links cannot be read."]
     found = []
     for target in page.targets:
-        url = urlsplit(target.strip().removeprefix("git+"))
+        vcs = target.strip().lower().startswith("git+")
+        url = urlsplit(target.strip()[4:] if vcs else target.strip())
+        vcs = vcs or url.scheme.lower() in _VCS_SCHEMES
         if not url.scheme and not url.netloc:
             if not url.path and url.fragment:
-                if url.fragment not in page.ids:
+                if unquote(url.fragment) not in page.ids:
                     found.append(f"README.md links to {target}, a heading the page does not have.")
             else:
                 found.append(f"README.md links to {target}, a relative link PyPI does not resolve.")
             continue
-        if url.scheme.lower() not in {"http", "https", ""}:
+        if url.scheme.lower() not in {"http", "https", ""} | _VCS_SCHEMES:
             continue
         host = (url.hostname or "").rstrip(".").removeprefix("www.")
         # Decoded before it is split, and a backslash read as a slash, as a browser reads a web
         # URL: a link spelled to hide its path is then read for the path it would reach.
         parts = [part for part in unquote(url.path).replace("\\", "/").split("/") if part]
-        rest = _repository(host, parts)
+        rest = _repository(host, parts, vcs)
         if rest is None:
             continue
         reason = _judge(host, rest, url.query, url.fragment, tag, tree)
