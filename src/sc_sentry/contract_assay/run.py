@@ -34,7 +34,8 @@ from contract_assay.harness import run_submission
 from contract_assay.models import DEFAULT_PREDICTIONS_PER_UNIT
 
 from sc_sentry import dotenv
-from sc_sentry.audit import configure_once
+from sc_sentry.audit import SettingsError, configure_once
+from sc_sentry.cli import refused
 from sc_sentry.contract_assay.detectors import SENTRY_DETECTORS, STATIC_DETECTORS
 from sc_sentry.contract_assay.slices import slice_of
 
@@ -105,12 +106,16 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     if args.mode != "static":
-        configure_once(
-            max_tokens=args.max_tokens,
-            max_calls=args.max_calls,
-            max_iterations=args.max_iterations,
-            cache=args.cache,
-        )
+        try:
+            configure_once(
+                max_tokens=args.max_tokens,
+                max_calls=args.max_calls,
+                max_iterations=args.max_iterations,
+                cache=args.cache,
+            )
+        except SettingsError as reason:
+            print(refused(reason), file=sys.stderr)
+            return 2
         if args.cache:
             print("CACHE ON: the cost figures below measure nothing", file=sys.stderr, flush=True)
     model = None

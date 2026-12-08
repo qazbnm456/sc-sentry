@@ -33,6 +33,8 @@ from sc_sentry.sites import tools_for
 from sc_sentry.task import Proposal, Proposals, audit_task
 
 if TYPE_CHECKING:
+    from rlm_harness import RLMConfig
+
     from sc_sentry.triage import Budget
 
 __all__ = [
@@ -40,9 +42,13 @@ __all__ = [
     "ClassResult",
     "Finding",
     "Report",
+    "SettingsError",
     "ask",
     "audit",
+    "check_settings",
     "configure_once",
+    "max_tokens_in_force",
+    "settings",
     "usage_of",
 ]
 
@@ -108,10 +114,27 @@ class Report:
 
 
 _CONFIGURED = False
+_MAX_TOKENS: int | None = None
 
 DEFAULT_MAX_TOKENS = 32_768
 """Generous, because a reasoning model's chain of thought and its structured answer share one cap,
 and a turn that overruns it is cut off mid-JSON."""
+
+OWNED_LM_KEYS = frozenset({"temperature", "cache", "max_tokens", "max_completion_tokens"})
+"""Keys removed from `RLM_MAIN_LM_KWARGS` and `RLM_SUB_LM_KWARGS`, because sc-sentry's own settings
+govern them: the temperature pin, `--cache`, and the generation cap (`--max-tokens`, under either of
+its names). rlm-harness lets a role's kwargs override `cache` and the cap, so without this a
+`{"cache": true}` there would turn the cache on without the warning `--cache` prints, and a cap
+there would disagree with the one a budgeted triage call sets and fail every such call."""
+
+
+class SettingsError(Exception):
+    """Raised when the model settings in the environment cannot be used, with the reason as its
+    message.
+
+    Raised before any model is called, so a command can end with one line instead of a traceback,
+    and an adapter can end its import instead of failing every unit.
+    """
 
 
 def resolve_max_tokens(given: int | None) -> int:
@@ -121,10 +144,38 @@ def resolve_max_tokens(given: int | None) -> int:
     return int(env) if env else DEFAULT_MAX_TOKENS
 
 
-def configure_once(
+def max_tokens_in_force() -> int:
+    """The per-call generation cap of this process: what `configure_once` set, `--max-tokens`
+    included, or what it would set from the environment before it has run."""
+    return _MAX_TOKENS if _MAX_TOKENS is not None else resolve_max_tokens(None)
+
+
+def _own_numbers() -> float:
+    """Check sc-sentry's numeric variables, naming the one that is wrong, and return the
+    temperature.
+
+    `RLM_MAX_TOKENS` is checked here whatever `--max-tokens` says, because rlm-harness parses it as
+    well, with an error that does not name it.
+    """
+    raw = os.environ.get("SC_SENTRY_TEMPERATURE", "0.0")
+    try:
+        temperature = float(raw)
+    except ValueError:
+        raise SettingsError(f"SC_SENTRY_TEMPERATURE must be a number, not {raw!r}") from None
+    cap = os.environ.get("RLM_MAX_TOKENS", "").strip()
+    if cap:
+        try:
+            int(cap)
+        except ValueError:
+            raise SettingsError(f"RLM_MAX_TOKENS must be an integer, not {cap!r}") from None
+    return temperature
+
+
+def settings(
     *, max_tokens: int | None, max_calls: int, max_iterations: int, cache: bool = False
-) -> None:
-    """Models and endpoint from the environment, once per process.
+) -> RLMConfig:
+    """The rlm-harness configuration for a run: models and endpoint from the environment, limits
+    from the arguments. Builds no model and calls nothing.
 
     Caching is off by default, because dspy caches on disk and a cached answer comes back in two
     seconds having spent zero tokens, which makes the cost figure describe a different run.
@@ -133,42 +184,91 @@ def configure_once(
 
     `max_tokens=None` means `RLM_MAX_TOKENS` if set, else `DEFAULT_MAX_TOKENS`: an explicit flag
     wins over the environment, and the environment over ours.
+
+    `RLM_MAIN_LM_KWARGS` and `RLM_SUB_LM_KWARGS` reach their models without the keys in
+    `OWNED_LM_KEYS`. Raises `SettingsError` for a value rlm-harness or sc-sentry refuses.
     """
-    global _CONFIGURED
-    if _CONFIGURED:
-        return
     from dataclasses import replace
 
+    from rlm_harness import RLMConfig
+
+    temperature = _own_numbers()
+    try:
+        env = RLMConfig.from_env()
+    except (ValueError, TypeError) as refused:
+        raise SettingsError(str(refused)) from refused
+
+    def role(kwargs: dict[str, Any] | None) -> dict[str, Any]:
+        # Temperature is pinned on both roles. Unpinned, it is the server's default (typically 1.0),
+        # and two runs over one file are two samples of an unrecorded distribution. It is set here
+        # and not on `dspy.settings.lm`, which holds the main LM alone and would leave the sub LM
+        # that `explore` calls unpinned.
+        kept = {k: v for k, v in (kwargs or {}).items() if k not in OWNED_LM_KEYS}
+        return {**kept, "temperature": temperature}
+
+    try:
+        return replace(
+            env,
+            main_lm_kwargs=role(env.main_lm_kwargs),
+            sub_lm_kwargs=role(env.sub_lm_kwargs),
+            # The per-LM flag gates dspy's store, so `configure_cache` alone caches nothing. This
+            # carries the switch to both roles.
+            lm_cache=cache,
+            # Sub-agents are off. On dspy 3.5, code in the sandbox could otherwise build sub-agents
+            # that run on the host, charge `max_llm_calls` and are handed this task's tools, so the
+            # budget and the tool boundary would no longer be this harness's. With them off,
+            # rlm-harness does not give the sandbox dspy either.
+            sandbox_sub_agents=False,
+            max_tokens=resolve_max_tokens(max_tokens),
+            max_llm_calls=max_calls,
+            max_iterations=max_iterations,
+            # Without retries, 4 of 64 calls failed as "Failed to produce a valid 'findings' after 1
+            # attempts". That is reasoning-model truncation: the chain of thought and the structured
+            # answer share one `max_tokens`, and a turn that overruns it is cut off mid-JSON.
+            max_retries=3,
+        )
+    except (ValueError, TypeError) as refused:
+        raise SettingsError(str(refused)) from refused
+
+
+def _apply(cfg: RLMConfig, *, cache: bool) -> None:
+    """Hand `cfg` to rlm-harness, which builds the models and refuses what they could not send."""
     import dspy
-    from rlm_harness import RLMConfig, configure
+    from rlm_harness import configure
 
     dspy.configure_cache(enable_disk_cache=cache, enable_memory_cache=cache)
-    # Temperature is pinned on both roles. Unpinned, it is the server's default (typically 1.0),
-    # and two runs over one file are two samples of an unrecorded distribution. It is set here
-    # and not on `dspy.settings.lm`, which holds the main LM alone and would leave the sub LM
-    # that `explore` calls unpinned.
-    temperature = {"temperature": float(os.environ.get("SC_SENTRY_TEMPERATURE", "0.0"))}
-    cfg = replace(
-        RLMConfig.from_env(),
-        main_lm_kwargs=temperature,
-        sub_lm_kwargs=temperature,
-        # The per-LM flag gates dspy's store, so `configure_cache` alone caches nothing. This
-        # carries the switch to both roles.
-        lm_cache=cache,
-        # Off. When it is on, code in the sandbox may build predictors that run on the host,
-        # charge `max_llm_calls` and are handed this task's tools, so the budget and the tool
-        # boundary would no longer be this harness's.
-        sandbox_sub_agents=False,
-        max_tokens=resolve_max_tokens(max_tokens),
-        max_llm_calls=max_calls,
-        max_iterations=max_iterations,
-        # Without retries, 4 of 64 calls failed as "Failed to produce a valid 'findings' after 1
-        # attempts". That is reasoning-model truncation: the chain of thought and the structured
-        # answer share one `max_tokens`, and a turn that overruns it is cut off mid-JSON.
-        max_retries=3,
+    try:
+        configure(cfg)
+    except (ValueError, ImportError, TypeError) as refused:
+        raise SettingsError(str(refused)) from refused
+
+
+def configure_once(
+    *, max_tokens: int | None, max_calls: int, max_iterations: int, cache: bool = False
+) -> None:
+    """`settings(...)` applied, once per process. Raises `SettingsError` if it is refused."""
+    global _CONFIGURED, _MAX_TOKENS
+    if _CONFIGURED:
+        return
+    cfg = settings(
+        max_tokens=max_tokens, max_calls=max_calls, max_iterations=max_iterations, cache=cache
     )
-    configure(cfg)
+    _apply(cfg, cache=cache)
+    _MAX_TOKENS = cfg.max_tokens
     _CONFIGURED = True
+
+
+def check_settings() -> None:
+    """Refuse unusable model settings now, before any unit is audited. Raises `SettingsError`.
+
+    It applies the settings with the default limits and leaves the process unconfigured, so the
+    first `configure_once` replaces them with the real limits. When the process is already
+    configured it does nothing, because applying the defaults then would replace the limits a
+    command has set.
+    """
+    if _CONFIGURED:
+        return
+    _apply(settings(max_tokens=None, max_calls=4, max_iterations=6), cache=False)
 
 
 def usage_of(

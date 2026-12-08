@@ -28,7 +28,7 @@ pip install -e "./sc-sentry[dev]"
 cp sc-sentry/.env.example .env && $EDITOR .env
 ```
 
-Both commands read `.env` from the directory you run them in, and a variable already exported wins over the file, so `RLM_MAIN_MODEL=x sc-sentry audit ...` overrides it for one run. `RLM_MAIN_MODEL`, `RLM_SUB_MODEL`, `RLM_BASE_URL`, `RLM_API_KEY` and `RLM_ADAPTER` say where the model is. `RLM_MAX_TOKENS` and `SC_SENTRY_TEMPERATURE` are optional (see the `--max-tokens` option below and [Three defaults that are measurements](docs/development.md#three-defaults-that-are-measurements-not-taste)). `--mode static` needs none of them.
+Both commands read `.env` from the directory you run them in, and a variable already exported wins over the file, so `RLM_MAIN_MODEL=x sc-sentry audit ...` overrides it for one run. `RLM_MAIN_MODEL`, `RLM_SUB_MODEL`, `RLM_BASE_URL` and `RLM_API_KEY` say where the model is. `RLM_ENDPOINT_DIALECT` says what kind of server answers at `RLM_BASE_URL`, and with `RLM_ADAPTER` and the rest it is optional (see [The model stack](docs/development.md#the-model-stack)). `RLM_MAX_TOKENS` and `SC_SENTRY_TEMPERATURE` are optional too (see the `--max-tokens` option below and [Three defaults that are measurements](docs/development.md#three-defaults-that-are-measurements-not-taste)). `--mode static` needs none of them.
 
 ## Use
 

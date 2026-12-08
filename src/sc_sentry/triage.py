@@ -26,7 +26,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
-from sc_sentry.audit import Finding, resolve_max_tokens, usage_of
+from sc_sentry.audit import Finding, max_tokens_in_force, usage_of
 from sc_sentry.checks import CHECKS, CandidateFunction, parse
 from sc_sentry.classes import VulnClass
 from sc_sentry.solidity import Syntax
@@ -360,9 +360,7 @@ def _fit(
             return _Job(vuln, shown, table, definition, None)
         prompt = _prompt_tokens(definition, table)
         if share - prompt >= MIN_COMPLETION_TOKENS:
-            return _Job(
-                vuln, shown, table, definition, min(share - prompt, resolve_max_tokens(None))
-            )
+            return _Job(vuln, shown, table, definition, min(share - prompt, max_tokens_in_force()))
         shown -= 1
     return None
 
