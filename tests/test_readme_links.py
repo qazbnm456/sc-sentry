@@ -25,6 +25,7 @@ def _check() -> ModuleType:
 
 
 CHECK = _check()
+TREE = CHECK.Tree.of(ROOT)
 
 ALLOWED = [
     f"[x]({U}/blob/{TAG}/LICENSE)",
@@ -50,11 +51,15 @@ ALLOWED = [
     f"[x]({U})",
     f"[x]({U}/issues)",
     f"[x]({U}/issues/12)",
+    f"[x]({U}/pull/3/files)",
     f"[x]({U}/releases)",
     "[x](https://github.com/qazbnm456/sc-sentry-other/blob/main/LICENSE)",
     "[x](https://pypi.org/project/sc-sentry/)",
     "[x](mailto:a@b.c)",
-    "[x](#how-it-works)",
+    "## How it works\n\nSee [x](#how-it-works).",
+    f"[x](https://cdn.jsdelivr.net/gh/qazbnm456/sc-sentry@{TAG}/LICENSE)",
+    f"[x](//github.com/qazbnm456/sc-sentry/blob/{TAG}/LICENSE)",
+    f'<img srcset="{U}/raw/main/a.png 1x" src="{U}/raw/{TAG}/LICENSE">',
     "no links at all",
 ]
 
@@ -67,6 +72,9 @@ REFUSED = [
     f"[x]({U}/blob/{TAG}/../../../../../../etc/passwd)",
     f"[x]({U}/blob/{TAG}/docs/../LICENSE)",
     f"[x]({U}/blob/{TAG}/docs/*.md)",
+    f"[x]({U}/tree/{TAG}/.git)",
+    f"[x]({U}/raw/{TAG}/docs)",
+    f"[x]({U}/tree/{TAG}.)",
     f"[x]({U}/tree/main)",
     f"[x]({U}/tree/main#readme)",
     f"[x]({U}/edit/main/README.md)",
@@ -76,18 +84,19 @@ REFUSED = [
     f"[x]({U}/tarball/main)",
     f"[x]({U}/releases/tag/v0.9.0)",
     f"[x]({U}/releases/download/v0.9.0/a.whl)",
+    f"[x]({U}/releases/download/{TAG}/a.whl)",
     f"[x]({U}/releases/latest)",
     f"[x]({U}/releases/Latest)",
     f"[x]({U}/releases/latest/download/a.whl)",
     f"[x]({U}/archive/refs/tags/v0.9.0.zip)",
     f"[x]({U}/archive/refs/heads/{TAG}.zip)",
+    f"[x]({U}/archive/main/{TAG}.zip)",
     f"[x]({U}/compare/v0.7.0...main)",
     f"[x]({U}/compare/main...{TAG})",
     f"[x]({U}/compare/main..{TAG})",
     f"[x]({U}/compare/{TAG})",
-    f"[x]({U}/pull/3/files)",
     f"[x]({U}/some/form/nobody/knows)",
-    f"[x]: {U}/blob/main/LICENSE",
+    f"[x][r]\n\n[r]: {U}/blob/main/LICENSE",
     f'<a href="{U}/blob/main/LICENSE">x</a>',
     "[x](https://github.com/qazbnm456/SC-Sentry/blob/main/LICENSE)",
     "[x](https://www.github.com/qazbnm456/sc-sentry/blob/main/LICENSE)",
@@ -95,29 +104,41 @@ REFUSED = [
     f"[x]({U}.git/blob/main/LICENSE)",
     "[x](https://github.com/qazbnm456/sc-sentry&#47;blob&#47;main&#47;LICENSE)",
     "[x](https://github.com/qazbnm456/sc-sentry\\blob\\main\\LICENSE)",
+    "[x](https://github.com/qazbnm456/sc\\-sentry/blob/main/LICENSE)",
+    "[x](https://github\\.com/qazbnm456/sc-sentry/blob/main/LICENSE)",
+    "[x](https://github.com/qazbnm456/sc%2Dsentry/blob/main/LICENSE)",
+    "[x](https://github.com//qazbnm456/sc-sentry/blob/main/LICENSE)",
+    "[x](https://github.com./qazbnm456/sc-sentry/blob/main/LICENSE)",
+    "[x](https://user@github.com/qazbnm456/sc-sentry/blob/main/LICENSE)",
+    f"[x]({U}/blob/{TAG}/LICENSE?ref=main)",
+    "[x](https://api.github.com/repos/qazbnm456/sc-sentry/zipball/main)",
+    "[x](https://api.github.com/repos/qazbnm456/sc-sentry/contents/README.md?ref=main)",
+    "[x](https://cdn.jsdelivr.net/gh/qazbnm456/sc-sentry@main/LICENSE)",
+    "[x](https://cdn.jsdelivr.net/gh/qazbnm456/sc-sentry/LICENSE)",
+    f"[x]({U}/compare/v9.9.9...main)",
+    "[x](#nope)",
     "https://raw.githubusercontent.com/qazbnm456/sc-sentry/main/LICENSE",
     "https://raw.githubusercontent.com/qazbnm456/sc-sentry/refs/heads/main/LICENSE",
     f"https://raw.githubusercontent.com/qazbnm456/sc-sentry/refs/heads/{TAG}/LICENSE",
     "https://codeload.github.com/qazbnm456/sc-sentry/zip/refs/heads/main",
     "[x](docs/benchmark.md)",
-    "[x]: docs/benchmark.md",
+    "[x][r]\n\n[r]: docs/benchmark.md",
     "![x](img/logo.png)",
     '<img src="img/logo.png">',
     "<a href=docs/x.md>x</a>",
-    '<img srcset="https://example.com/a.png 1x, img/b.png 2x">',
 ]
 
 
 @pytest.mark.parametrize("text", ALLOWED)
 def test_a_link_to_what_ships_with_the_release_is_allowed(text: str) -> None:
-    assert CHECK.problems(text, TAG, ROOT) == []
+    assert CHECK.problems(text, TAG, TREE) == []
 
 
 @pytest.mark.parametrize("text", REFUSED)
 def test_a_link_that_moves_or_breaks_is_refused(text: str) -> None:
-    assert len(CHECK.problems(text, TAG, ROOT)) == 1
+    assert len(CHECK.problems(text, TAG, TREE)) == 1
 
 
 def test_the_readme_links_only_to_what_ships_with_its_version() -> None:
     version = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["version"]
-    assert CHECK.problems((ROOT / "README.md").read_text(), f"v{version}", ROOT) == []
+    assert CHECK.problems((ROOT / "README.md").read_text(), f"v{version}", TREE) == []

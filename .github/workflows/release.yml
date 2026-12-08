@@ -35,7 +35,7 @@ jobs:
         with:
           deno-version: v2.x
 
-      - name: The tag, pyproject, __version__ and the README's links name one version
+      - name: The tag, pyproject and __version__ name one version
         id: version
         env:
           # Through the environment, never interpolated into the script: a Release's tag name is text somebody typed.
@@ -46,8 +46,6 @@ jobs:
           module=$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' src/sc_sentry/__init__.py)
           echo "tag=${TAG:-none} pyproject=${project} __version__=${module}"
           test "${project}" = "${module}"
-          # The README is the PyPI page, and a version on PyPI is never uploaded again, so its links have to name what ships with this version; the script says what it checks.
-          python .github/check_readme_links.py "${project}"
           if [ "${GITHUB_EVENT_NAME}" = "release" ] && [ "${TAG}" != "v${project}" ]; then
             echo "::error::release tag '${TAG}' does not match the version '${project}' (expected 'v${project}'). A PyPI version can never be reused; fix the tag or the version before publishing."
             exit 1
@@ -64,6 +62,12 @@ jobs:
       - name: Install the built wheel, not the source tree
         # `pip install -e .` proves that the repository works, not that the wheel does, and the two differ exactly where a release goes wrong, such as a skill or a manifest the package data missed. The dev tools come with it, at the bounds pyproject gives them.
         run: python -m pip install "$(ls dist/*.whl)[dev,contract-assay]"
+
+      - name: The README links only to what ships with this version
+        # The README is the PyPI page, and a version on PyPI is never uploaded again; the script says what it checks, and readme_renderer, which the dev extra installs, renders the page as PyPI does.
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: python .github/check_readme_links.py "${VERSION}"
 
       - name: The gate, against the installed wheel
         run: |
