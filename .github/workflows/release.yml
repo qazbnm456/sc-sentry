@@ -30,12 +30,12 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
-      # The sandbox `explore` runs in, so the gate runs the sandbox tests `ci.yml` runs instead of skipping them.
+      # Deno is the sandbox `explore` runs in, so the gate runs the sandbox tests that `ci.yml` runs instead of skipping them.
       - uses: denoland/setup-deno@v2
         with:
           deno-version: v2.x
 
-      - name: The tag, pyproject and __version__ name one version
+      - name: The tag, pyproject, __version__ and the README's links name one version
         id: version
         env:
           # Through the environment, never interpolated into the script: a Release's tag name is text somebody typed.
@@ -46,6 +46,11 @@ jobs:
           module=$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' src/sc_sentry/__init__.py)
           echo "tag=${TAG:-none} pyproject=${project} __version__=${module}"
           test "${project}" = "${module}"
+          # The README is the PyPI page, so its links name the release's tag and show the docs that shipped with it.
+          if grep -o 'github.com/qazbnm456/sc-sentry/blob/[^/]*/' README.md | grep -v "/blob/v${project}/"; then
+            echo "::error::README.md links to the docs at another ref than v${project}."
+            exit 1
+          fi
           if [ "${GITHUB_EVENT_NAME}" = "release" ] && [ "${TAG}" != "v${project}" ]; then
             echo "::error::release tag '${TAG}' does not match the version '${project}' (expected 'v${project}'). A PyPI version can never be reused; fix the tag or the version before publishing."
             exit 1
