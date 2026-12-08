@@ -5,12 +5,13 @@ way. Run from the repository root with the version, as `release.yml` does:
 `python .github/check_readme_links.py 1.0.0`. It prints one `::error::` line for each link it
 refuses and exits 1 if there was any.
 
-Every link to this repository that names a ref has to name the release's tag: `blob`, `tree`,
-`raw`, `edit`, `blame`, `commits`, `archive`, `releases/tag`, `releases/download`, the right side
-of `compare`, and `raw.githubusercontent.com`. A link that names a file has to name one that
-exists in the checkout, with no absolute path and no `..` segment. A relative link is refused,
-because it does not resolve on PyPI. A link to the repository with no ref, such as its issues or
-the repository itself, and a link to a heading on the page are left alone.
+Every link to this repository that names a ref has to name the release's tag: `blob`, `tree`, `raw`,
+`edit`, `blame`, `commits`, `archive`, `releases/tag`, `releases/download`, both sides of `compare`,
+`raw.githubusercontent.com` and `codeload.github.com`. `releases/latest` moves with every release,
+so it counts as a ref other than the tag. A link that names a file has to name one that exists in
+the checkout, with no absolute path and no `..` segment. A relative link is refused, because it does
+not resolve on PyPI. A link to the repository with no ref, such as its issues or the repository
+itself, and a link to a heading on the page are left alone; PyPI keeps the page's heading anchors.
 """
 
 import re
@@ -21,12 +22,13 @@ from urllib.parse import unquote
 # What ends a bare URL in Markdown or HTML: whitespace, a bracket, a quote or a backtick.
 _END = r"\s()<>\[\]\"'`"
 _REPO = re.compile(
-    r"(?i)(?:https?://)?(?:www\.)?(github\.com|raw\.githubusercontent\.com)/qazbnm456/sc-sentry"
+    r"(?i)(?:https?://)?(?:www\.)?(github\.com|raw\.githubusercontent\.com|codeload\.github\.com)"
+    r"/qazbnm456/sc-sentry(?:\.git)?"
     rf"(?=[/?#{_END}]|$)([^{_END}]*)"
 )
 # Link targets written relative to the page: Markdown inline and reference links, and HTML.
 _TARGETS = re.compile(
-    r"\]\(\s*<?([^\s)>]*)|^\s{0,3}\[[^\]]+\]:\s*<?([^\s>]+)|(?:href|src)\s*=\s*[\"']([^\"']*)",
+    r"\]\(\s*<?([^\s)>]*)|^\s{0,3}\[[^\]]+\]:\s*<?([^\s>]+)|(?:href|src)\s*=\s*(?:[\"']([^\"']*)|([^\s>\"']+))",
     re.IGNORECASE | re.MULTILINE,
 )
 _SCHEME = re.compile(r"^[a-z][a-z0-9+.-]*:", re.IGNORECASE)
@@ -37,7 +39,11 @@ _FILE_KINDS = {"blob", "tree", "raw", "edit", "blame"}
 def _ref_and_path(host: str, parts: list[str]) -> tuple[str | None, str | None]:
     """The ref a repository link names and the file it names, either of which may be absent."""
     if host.lower().startswith("raw."):
+        if parts[:2] == ["refs", "tags"] or parts[:2] == ["refs", "heads"]:
+            parts = parts[2:]
         return (parts[0] if parts else None), "/".join(parts[1:])
+    if host.lower().startswith("codeload."):
+        return (parts[-1] if parts else None), None
     if not parts:
         return None, None
     kind = parts[0].lower()
@@ -45,10 +51,14 @@ def _ref_and_path(host: str, parts: list[str]) -> tuple[str | None, str | None]:
         return parts[1], ("/".join(parts[2:]) if kind in _FILE_KINDS else None)
     if kind == "archive" and len(parts) > 1:
         return re.sub(r"\.(zip|tar\.gz)$", "", parts[-1]), None
+    if kind == "releases" and len(parts) > 1 and parts[1] == "latest":
+        return "latest", None
     if kind == "releases" and len(parts) > 2 and parts[1] in {"tag", "download"}:
         return parts[2], None
     if kind == "compare" and len(parts) > 1:
-        return re.split(r"\.\.\.?", "/".join(parts[1:]))[-1], None
+        sides = re.split(r"\.\.\.?", re.sub(r"\.(diff|patch)$", "", "/".join(parts[1:])))
+        moving = [side for side in sides if not re.fullmatch(r"v\d+\.\d+\.\d+", side)]
+        return (moving[0] if moving else sides[-1]), None
     return None, None
 
 
@@ -74,6 +84,9 @@ def problems(text: str, tag: str) -> list[str]:
 
 
 def main() -> int:
+    if len(sys.argv) != 2:
+        print("::error::usage: python .github/check_readme_links.py VERSION")
+        return 1
     tag = f"v{sys.argv[1]}"
     readme = Path("README.md")
     if not readme.is_file():
