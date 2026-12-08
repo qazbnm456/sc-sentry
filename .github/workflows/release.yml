@@ -46,11 +46,22 @@ jobs:
           module=$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' src/sc_sentry/__init__.py)
           echo "tag=${TAG:-none} pyproject=${project} __version__=${module}"
           test "${project}" = "${module}"
-          # The README is the PyPI page, so its links name the release's tag and show the docs that shipped with it.
-          if grep -o 'github.com/qazbnm456/sc-sentry/blob/[^/]*/' README.md | grep -v "/blob/v${project}/"; then
-            echo "::error::README.md links to the docs at another ref than v${project}."
-            exit 1
-          fi
+          # The README is the PyPI page, and a version on PyPI is never uploaded again, so its links name the release's tag and every file they name has to exist in this checkout, which is the tree the tag points to.
+          test -f README.md
+          bad=0
+          for link in $(grep -oE 'github\.com/qazbnm456/sc-sentry/(blob|tree|raw)/[^/]+/[^)#?" ]*' README.md || true); do
+            ref=$(echo "${link}" | cut -d/ -f5)
+            path=$(echo "${link}" | cut -d/ -f6-)
+            if [ "${ref}" != "v${project}" ]; then
+              echo "::error::README.md links to ${link}, at a ref other than v${project}."
+              bad=1
+            fi
+            if [ ! -e "${path:-.}" ]; then
+              echo "::error::README.md links to ${path}, which this checkout does not have."
+              bad=1
+            fi
+          done
+          test "${bad}" = 0
           if [ "${GITHUB_EVENT_NAME}" = "release" ] && [ "${TAG}" != "v${project}" ]; then
             echo "::error::release tag '${TAG}' does not match the version '${project}' (expected 'v${project}'). A PyPI version can never be reused; fix the tag or the version before publishing."
             exit 1
