@@ -30,6 +30,10 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
+      # The sandbox `explore` runs in, so the gate runs the sandbox tests `ci.yml` runs instead of skipping them.
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
 
       - name: The tag, pyproject and __version__ name one version
         id: version

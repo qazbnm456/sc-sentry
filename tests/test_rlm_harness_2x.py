@@ -1,4 +1,4 @@
-"""What rlm-harness 2 (dspy 3.5) changes for sc-sentry, pinned against a stub endpoint on 127.0.0.1.
+"""What sc-sentry relies on from rlm-harness 2, pinned against a stub endpoint on 127.0.0.1.
 
 - The triage request on the wire: the generation cap's field per endpoint dialect, the response
   schema, the pinned temperature, and the digest of what the model reads, which is the request the

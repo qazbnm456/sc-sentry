@@ -200,7 +200,8 @@ def ask(
         )
     usage = usage_of(usage_data)
     decided: dict[int, Verdict] = {}
-    for verdict in getattr(result, "verdicts", Verdicts()).verdicts:
+    # dspy returns every output field of the signature, or raises inside the `try` above.
+    for verdict in result.verdicts.verdicts:
         if 1 <= verdict.id <= count:
             decided.setdefault(verdict.id, verdict)
     return TriageAnswer(

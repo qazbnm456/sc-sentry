@@ -214,10 +214,10 @@ def settings(
             # The per-LM flag gates dspy's store, so `configure_cache` alone caches nothing. This
             # carries the switch to both roles.
             lm_cache=cache,
-            # Sub-agents are off. On dspy 3.5, code in the sandbox could otherwise build sub-agents
-            # that run on the host, charge `max_llm_calls` and are handed this task's tools, so the
-            # budget and the tool boundary would no longer be this harness's. With them off,
-            # rlm-harness does not give the sandbox dspy either.
+            # Sub-agents are off. Code in the sandbox could otherwise build dspy sub-agents that run
+            # on the host, charge `max_llm_calls` and are handed this task's tools, so the budget
+            # and the tool boundary would no longer be this harness's. With them off, rlm-harness
+            # does not give the sandbox dspy either.
             sandbox_sub_agents=False,
             max_tokens=resolve_max_tokens(max_tokens),
             max_llm_calls=max_calls,
@@ -315,10 +315,9 @@ def ask(source: str, brief: str) -> Answer:
             usage=usage,
         )
     usage = usage_of(usage_data)
-    proposals = (
-        result.findings if isinstance(result, Proposals) else getattr(result, "findings", [])
-    )
-    ordered = sorted(proposals, key=lambda p: -getattr(p, "confidence", 3))
+    # rlm-harness returns the output already validated as `Proposals`, or raises.
+    findings: Proposals = result
+    ordered = sorted(findings.findings, key=lambda p: -p.confidence)
     return Answer(
         proposals=tuple(ordered),
         tokens=sum(tokens for _, _, tokens in usage),
