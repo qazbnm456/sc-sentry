@@ -6,18 +6,23 @@ way. Run from the repository root with the version, as `release.yml` does:
 refuses and exits 1 if there was any. `tests/test_readme_links.py` holds the cases it decides.
 
 The README is rendered by `readme_renderer`, as PyPI renders it, and every `href` and `src` of the
-result is read as a browser reads it, so what is checked is the link a reader follows, whatever
-Markdown escapes, HTML entities or URL encoding spell it.
+result is read after the renderer has undone Markdown escapes and HTML entities, with the path
+percent decoded and a backslash in it read as a slash. A URL written inside code, such as a `curl`
+or `pip install git+https://...` command, is read the same way, because a reader copies it.
 
-A link to this repository, on `github.com`, `raw.githubusercontent.com`, `codeload.github.com` or
-jsDelivr, is read for the ref it names, and that ref has to be the release's tag, spelled `vX.Y.Z`
-or `refs/tags/vX.Y.Z`. A file it names has to be one git tracks, and a directory has to hold one.
-A `compare` link needs two sides, a `vX.Y.Z` base and the tag as its head; the base is checked for
-its form only, because a release checkout holds no other tags. Pages that name no ref, such as
-the repository itself, its issues or its releases list, are allowed. Anything else on the
-repository is refused, including `releases/latest`, a branch, a release asset and the API, so a
-link form the check does not know fails instead of passing. A relative link is refused, because
-it does not resolve on PyPI, and a link to a heading has to name a heading the page has.
+A link to this repository on `github.com`, `raw.githubusercontent.com`, `raw.github.com`,
+`codeload.github.com` or a `jsdelivr.net` host is read for the ref it names, and that ref has to be
+the release's tag, spelled `vX.Y.Z` or `refs/tags/vX.Y.Z`. The path names its kind of page in the
+case GitHub serves, so `BLOB` is not `blob`. A file it names has to be one git tracks, a directory
+has to hold one, and a heading it names in a Markdown file has to be one that file has. A `compare`
+link needs two sides, a `vX.Y.Z` base and the tag as its head; the base is checked for its form
+only, because a release checkout holds no other tags. Pages that name no ref, such as the
+repository itself, its issues or its releases list, are allowed, and so is a clone URL with no ref.
+Anything else on the repository is refused, including `releases/latest`, a branch, a commit, a
+release asset and `api.github.com`, and so is a link to the repository on any other host, such as a
+mirror, so a link form the check does not know fails instead of passing. A relative link is
+refused, because it does not resolve on PyPI, and a link to a heading has to name a heading the
+page has. A README that does not render is refused.
 """
 
 import re
@@ -33,33 +38,59 @@ OWNER = "qazbnm456"
 REPO = "sc-sentry"
 _TAG = re.compile(r"v\d+\.\d+\.\d+")
 _ARCHIVE = re.compile(r"(.+)\.(zip|tar\.gz)")
+# A URL inside code ends where the command around it would end it.
+_URL_IN_CODE = re.compile(r"(?:git\+)?https?://[^\s<>\"'`]+", re.IGNORECASE)
+_MENTION = re.compile(rf"(?:^|/){OWNER}/{REPO}(?:\.git)?(?:[/@#?]|$)", re.IGNORECASE)
+_GITHUB = {"github.com", "raw.githubusercontent.com", "raw.github.com", "codeload.github.com"}
 # Pages of the repository that name no ref, so a branch moving does not move them.
 _NO_REF = {"issues", "pulls", "pull", "discussions", "actions", "wiki", "security", "stargazers"}
 _FILE_KINDS = {"blob", "raw", "edit", "blame"}
-_HOSTS = {"github.com", "raw.githubusercontent.com", "raw.github.com", "codeload.github.com"}
 
 
-class _Links(HTMLParser):
-    """The `href` and `src` values of rendered HTML, and the `id` values it gives its headings."""
+class _Page(HTMLParser):
+    """The links of rendered HTML: `href` and `src` values, URLs inside code, and heading ids."""
 
     def __init__(self) -> None:
         super().__init__()
         self.targets: list[str] = []
         self.ids: set[str] = set()
+        self._code = 0
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag in {"code", "pre"}:
+            self._code += 1
         for name, value in attrs:
             if name in {"href", "src"} and value is not None:
                 self.targets.append(value)
             elif name == "id" and value is not None:
                 self.ids.add(value)
 
+    def handle_endtag(self, tag: str) -> None:
+        if tag in {"code", "pre"} and self._code:
+            self._code -= 1
+
+    def handle_data(self, data: str) -> None:
+        if self._code:
+            # Punctuation that closes the sentence or command is not part of the URL.
+            self.targets += [url.rstrip(".,;:!?)]}") for url in _URL_IN_CODE.findall(data)]
+
+
+def _page(text: str) -> _Page | None:
+    """The links of README text `text` as PyPI renders it, or None if it does not render."""
+    html = render(text, variant="GFM")
+    if html is None or (text.strip() and not html.strip()):
+        return None
+    page = _Page()
+    page.feed(html)
+    return page
+
 
 class Tree:
-    """The files git tracks in a checkout, and the directories that hold them."""
+    """The files git tracks in a checkout, the directories that hold them, and where they are."""
 
-    def __init__(self, files: set[str]) -> None:
+    def __init__(self, files: set[str], root: Path = Path()) -> None:
         self.files = files
+        self.root = root
         self.dirs = {"/".join(f.split("/")[:i]) for f in files for i in range(f.count("/") + 1)}
 
     @classmethod
@@ -67,7 +98,12 @@ class Tree:
         out = subprocess.run(
             ["git", "ls-files", "-z"], cwd=root, capture_output=True, text=True, check=True
         )
-        return cls({name for name in out.stdout.split("\0") if name})
+        return cls({name for name in out.stdout.split("\0") if name}, root)
+
+    def headings(self, path: str) -> set[str]:
+        """The heading anchors GitHub gives a tracked Markdown file, or none if it cannot render."""
+        page = _page((self.root / path).read_text(encoding="utf-8"))
+        return {i.removeprefix("user-content-") for i in page.ids} if page is not None else set()
 
 
 def _ref(parts: list[str]) -> tuple[str, list[str]] | None:
@@ -80,43 +116,56 @@ def _ref(parts: list[str]) -> tuple[str, list[str]] | None:
 
 
 def _repository(host: str, parts: list[str]) -> list[str] | None:
-    """What follows the repository in a link to it, or None for a link elsewhere."""
-    if host == "cdn.jsdelivr.net" and parts[:1] == ["gh"] and len(parts) > 2:
-        owner, repo, rest = parts[1], parts[2], parts[3:]
-        repo, at, ref = repo.partition("@")
-        if owner.lower() == OWNER and repo.lower() == REPO:
-            return ["@jsdelivr", ref if at else "", *rest]
-        return None
-    if host == "api.github.com" and parts[:1] == ["repos"]:
+    """What follows the repository in a link to it, or None for a link elsewhere.
+
+    A ref written after `@`, as jsDelivr and `pip install git+https://...@ref` spell it, comes
+    back as `["@", ref, ...]`, and a link to the repository on a host the check cannot read comes
+    back as `["?"]`.
+    """
+    if host == "jsdelivr.net" or host.endswith(".jsdelivr.net"):
+        if parts[:1] != ["gh"]:
+            return ["?"] if _MENTION.search("/" + "/".join(parts)) else None
         parts = parts[1:]
-    elif host not in _HOSTS:
-        return None
+    elif host == "api.github.com" and parts[:1] == ["repos"]:
+        parts = parts[1:]
+    elif host not in _GITHUB:
+        return ["?"] if _MENTION.search("/" + "/".join(parts)) else None
     if len(parts) < 2 or parts[0].lower() != OWNER:
         return None
-    if parts[1].lower().removesuffix(".git") != REPO:
+    repo, at, ref = parts[1].partition("@")
+    if repo.lower().removesuffix(".git") != REPO:
         return None
-    return parts[2:]
+    return ["@", ref, *parts[2:]] if at else parts[2:]
 
 
-def _judge(host: str, rest: list[str], query: str, tag: str, tree: Tree) -> str | None:
+def _judge(
+    host: str, rest: list[str], url_query: str, fragment: str, tag: str, tree: Tree
+) -> str | None:
     """Why a link to the repository is refused, or None if it links to what ships with `tag`."""
     moving = f"at a ref other than {tag}"
     unknown = "a page of the repository the check cannot read"
-    if host == "api.github.com":
+    missing = "a file the tag does not hold"
+    if rest[:1] == ["?"] or host == "api.github.com":
         return unknown
-    if any(value != [tag] for key, value in parse_qs(query).items() if key == "ref"):
+    if any(value != [tag] for key, value in parse_qs(url_query).items() if key == "ref"):
         return moving
-    if host in {"raw.githubusercontent.com", "raw.github.com"} or rest[:1] == ["@jsdelivr"]:
-        named = _ref(rest[1:] if rest[:1] == ["@jsdelivr"] else rest)
+    if rest[:1] == ["@"]:
+        named = _ref(rest[1:])
         if named is None or named[0] != tag:
             return moving
-        return None if "/".join(named[1]) in tree.files else "a file the tag does not hold"
+        path = "/".join(named[1])
+        return None if not path or path in tree.files else missing
+    if host in {"raw.githubusercontent.com", "raw.github.com"}:
+        named = _ref(rest)
+        if named is None or named[0] != tag:
+            return moving
+        return None if "/".join(named[1]) in tree.files else missing
     if host == "codeload.github.com":
         named = _ref(rest[1:])
         return None if named is not None and named == (tag, []) else moving
     if not rest:
         return None
-    kind = rest[0].lower()
+    kind = rest[0]
     if kind in _NO_REF or (kind == "releases" and len(rest) == 1):
         return None
     if kind == "releases" and len(rest) == 3 and rest[1] == "tag":
@@ -138,17 +187,24 @@ def _judge(host: str, rest: list[str], query: str, tag: str, tree: Tree) -> str 
             return moving
         path = "/".join(named[1])
         held = tree.files if kind in _FILE_KINDS else tree.files | tree.dirs
-        return None if path in held else "a file the tag does not hold"
+        if path not in held:
+            return missing
+        plain = "plain" in parse_qs(url_query)
+        heading = kind == "blob" and bool(fragment) and path.endswith(".md") and not plain
+        if heading and fragment not in tree.headings(path):
+            return f"a heading {path} does not have"
+        return None
     return unknown
 
 
 def problems(text: str, tag: str, tree: Tree) -> list[str]:
     """What is wrong with the links of README text `text` for a release tagged `tag`."""
-    page = _Links()
-    page.feed(render(text, variant="GFM") or "")
+    page = _page(text)
+    if page is None:
+        return ["README.md does not render, so its links cannot be read."]
     found = []
     for target in page.targets:
-        url = urlsplit(target.strip())
+        url = urlsplit(target.strip().removeprefix("git+"))
         if not url.scheme and not url.netloc:
             if not url.path and url.fragment:
                 if url.fragment not in page.ids:
@@ -165,7 +221,7 @@ def problems(text: str, tag: str, tree: Tree) -> list[str]:
         rest = _repository(host, parts)
         if rest is None:
             continue
-        reason = _judge(host, rest, url.query, tag, tree)
+        reason = _judge(host, rest, url.query, url.fragment, tag, tree)
         if reason is not None:
             found.append(f"README.md links to {target}, {reason}.")
     return found
